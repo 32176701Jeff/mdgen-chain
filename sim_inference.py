@@ -35,7 +35,7 @@ os.makedirs(args.out_dir, exist_ok=True)
 
 def get_batch(name, seqres, letter, num_frames):
     #@@@@@@@@@@@@@@@ postprocess
-    arr = np.lib.format.open_memmap(f'{args.data_dir}/{name}.npy', 'r')
+    arr = np.lib.format.open_memmap(f'{args.data_dir}/{name}_{letter}.npy', 'r')
     cid = {'A': 0, 'B': 1, 'C': 2}[letter]
     chain_ids = torch.full((len(seqres),), cid, dtype=torch.long)
     #@@@@@@@@@@@@@@@ postprocess
@@ -118,28 +118,22 @@ def do(model, name, csv_dir):
     # ---------- read protein csv ----------
     protein_csv = os.path.join(csv_dir, f"{name}.csv")
     df = pd.read_csv(protein_csv, index_col='name')
-
     # ---------- build batch for A/B/C ----------
     batches = []
     seqres_list = []
     lengths = []
-
     for letter in Letter:
         chain_name = f'{name}_{letter}'
         seqres = df.seqres[chain_name]
-
         item = get_batch(chain_name, seqres, letter,
                          num_frames=model.args.num_frames)
         batch = next(iter(torch.utils.data.DataLoader([item])))
         batch = tensor_tree_map(lambda x: x.cuda(), batch)
-
         batches.append(batch)
         seqres_list.append(seqres)
         lengths.append(len(seqres))
-
     # ---------- concat batches (along residue dim) ----------
     batch_abc = {}
-
     for key in batches[0].keys():
         if key in ['seqres', 'mask', 'torsion_mask']:
             batch_abc[key] = torch.cat([b[key] for b in batches], dim=1)
@@ -151,11 +145,9 @@ def do(model, name, csv_dir):
             batch_abc[key] = torch.cat([b[key] for b in batches], dim=2)
         else:
             batch_abc[key] = batches[0][key]
-
     # ---------- rollout ----------
     all_atom14 = []
     start = time.time()
-
     batch = batch_abc
     for _ in tqdm.trange(args.num_rollouts):
         atom14, batch = rollout(model, batch)
@@ -164,17 +156,14 @@ def do(model, name, csv_dir):
     print(time.time() - start)
     all_atom14 = torch.cat(all_atom14, 1)
     print('1')
-
 # ---------- split atom14 back to A/B/C ----------
     LA, LB, LC = lengths
     idxA = slice(0, LA)
     idxB = slice(LA, LA + LB)
     idxC = slice(LA + LB, LA + LB + LC)
-
     atom14_A = all_atom14[:, :, idxA]
     atom14_B = all_atom14[:, :, idxB]
     atom14_C = all_atom14[:, :, idxC]
-
     # ---------- postprocess ----------
     for letter, atom14_chain, idx in zip(
             Letter,
@@ -212,7 +201,6 @@ def main():
     for name in df.index:
         if args.pdb_id and name not in args.pdb_id:
             continue
-
         try:
             print(f"\n[INFO] Processing {name} ...")
             do(model, name, csv_dir)
