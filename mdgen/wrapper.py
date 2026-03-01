@@ -284,31 +284,30 @@ class NewMDGenWrapper(Wrapper):
             p.requires_grad = True
 
         # --------------------------------------------------
-        # 3. Handle DiT unfreezing
+        # 3. Handle DiT (Layers) unfreezing
         # --------------------------------------------------
         start_layer = self.args.unfreeze_start_layer
-
-        # Stage 1: chain embedding only
         if start_layer < 0:
             return
-
-        if not hasattr(self.model, "dit"):
-            raise AttributeError("LatentMDGenModel has no attribute 'dit'")
-
-        if not hasattr(self.model.dit, "layers"):
-            raise AttributeError("self.model.dit has no attribute 'layers'")
-
-        dit_layers = self.model.dit.layers
+        if not hasattr(self.model, "layers"):
+            raise AttributeError("LatentMDGenModel has no attribute 'layers'")
+        dit_layers = self.model.layers
         n_layers = len(dit_layers)
-
         if start_layer >= n_layers:
             raise ValueError(
                 f"unfreeze_start_layer={start_layer} >= number of DiT layers ({n_layers})"
             )
-
+        # 解凍指定的 DiT Layers
         for i in range(start_layer, n_layers):
             for p in dit_layers[i].parameters():
                 p.requires_grad = True
+        # 同步解凍對應層數的 IPA Layers (若存在)
+        if hasattr(self.model, "ipa_layers"):
+            ipa_layers = self.model.ipa_layers
+            n_ipa = len(ipa_layers)
+            for i in range(min(start_layer, n_ipa-1), n_ipa):
+                for p in ipa_layers[i].parameters():
+                    p.requires_grad = True
     #@@@@@@@@@@@fine tune
 
     def prep_hyena_batch(self, batch):
