@@ -8,8 +8,10 @@ from mdgen.dataset import MDGenDataset
 from mdgen.wrapper import NewMDGenWrapper
 from pytorch_lightning.callbacks import ModelCheckpoint, ModelSummary
 import pytorch_lightning as pl
-
-
+#
+import argparse
+torch.serialization.add_safe_globals([argparse.Namespace])
+#
 torch.set_float32_matmul_precision('medium')
 
 if args.wandb:
@@ -41,8 +43,14 @@ val_loader = torch.utils.data.DataLoader(
     batch_size=args.batch_size,
     num_workers=args.num_workers,
 )
+#
 model = NewMDGenWrapper(args)
-    
+#
+if args.ckpt is not None:
+    print(f"正在從 {args.ckpt} 載入預訓練權重...")
+    checkpoint = torch.load(args.ckpt, map_location='cpu')
+    model.load_state_dict(checkpoint['state_dict'], strict=False)
+#
 trainer = pl.Trainer(
     accelerator="gpu" if torch.cuda.is_available() else 'auto',
     max_epochs=args.epochs,
@@ -72,6 +80,6 @@ trainer = pl.Trainer(
 
 
 if args.validate:
-    trainer.validate(model, val_loader, ckpt_path=args.ckpt)
+    trainer.validate(model, val_loader)
 else:
-    trainer.fit(model, train_loader, val_loader, ckpt_path=args.ckpt)
+    trainer.fit(model, train_loader, val_loader)

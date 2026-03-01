@@ -1,0 +1,2 @@
+1. name.csv 裡面只提供protein-fragment 的name
+1. dataset.py 把letterC後面強制pad, 使全部是256

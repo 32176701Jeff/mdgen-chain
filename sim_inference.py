@@ -92,14 +92,10 @@ def rollout(model, batch):
         }
     atom14, _ = model.inference(expanded_batch)
     new_batch = {**batch}
-
     if args.no_frames:
         new_batch['atom37'] = torch.from_numpy(
             atom14_to_atom37(atom14[:,-1].cpu(), batch['seqres'][0].cpu())
-        ).cuda()[:,None].float()
-        
-        
-        
+        ).cuda()[:,None].float()  
     else:
         frames = atom14_to_frames(atom14[:,-1])
         new_batch['trans'] = frames._trans[None]
@@ -107,14 +103,12 @@ def rollout(model, batch):
         atom37 = atom14_to_atom37(atom14[0,-1].cpu(), batch['seqres'][0].cpu())
         torsions, _ = atom37_to_torsions(atom37, batch['seqres'][0].cpu())
         new_batch['torsions'] = torsions[None, None].cuda()
-
     return atom14, new_batch
     
 #@@@@@@@@@@@@@@ postprocess
 def do(model, name, csv_dir):
 
     Letter = ['A', 'B', 'C']
-
     # ---------- read protein csv ----------
     protein_csv = os.path.join(csv_dir, f"{name}.csv")
     df = pd.read_csv(protein_csv, index_col='name')

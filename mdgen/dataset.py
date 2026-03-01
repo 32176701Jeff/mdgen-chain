@@ -9,10 +9,11 @@ import os
 class MDGenDataset(torch.utils.data.Dataset):
     def __init__(self, args, split, repeat=1):
         super().__init__()
-        self.df = pd.read_csv(split, index_col='name')
+        self.df = pd.read_csv(split)
         self.args = args
         self.repeat = repeat
         self.csv_dir = os.path.dirname(split)
+        self.cropping = args.crop
     def __len__(self):
         if self.args.overfit_peptide:
             return 1000
@@ -20,7 +21,6 @@ class MDGenDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, idx):
         idx = idx % len(self.df)
-        # @@@@@@@@@@@datapreprocess for a b c
         Letter = ['A', 'B', 'C']
         torsions_list = []
         torsion_mask_list = []
@@ -33,15 +33,16 @@ class MDGenDataset(torch.utils.data.Dataset):
         start = 0 # residue start
         frame_start = 0
         end = frame_start + self.args.num_frames
-        full_name = name
         #
-        name = self.df.index[idx]
-        window_csv = f'{self.csv_dir}/{name}.csv'
-        self.df_window = pd.read_csv(window_csv, index_col='name')
+        protein = self.df.proteins[idx]
+        fragment = self.df.fragments[idx]
+        window_csv = f'{self.csv_dir}/{protein}-{fragment}.csv'
+        self.df_window = pd.read_csv(window_csv, index_col='chain')
+        full_name = f'{protein}_{fragment}'
         #
         for letter in Letter : 
-            seqres = self.df_window.seqres[f'{name}_{letter}']
-            arr = np.lib.format.open_memmap(f'{self.args.data_dir}/{name}_{letter}.npy', 'r')
+            seqres = self.df_window.seqres[letter]
+            arr = np.lib.format.open_memmap(f'{self.args.data_dir}/{protein}-{fragment}-{letter}.npy', 'r')
             #
             arr = np.copy(arr[frame_start:end]).astype(np.float32) # / 10.0 # convert to nm
             if self.args.copy_frames:
@@ -58,32 +59,32 @@ class MDGenDataset(torch.utils.data.Dataset):
             # @@@@@@@@@@@datapreprocess chainID
             cid = {'A': 0, 'B': 1, 'C': 2}[letter]
             chain_id = np.full(len(seqres), cid, dtype=np.int64)
-            # @@@@@@@@@@@datapreprocess chainID
-            # cropping window
-            if self.args.atlas:
-                if L > self.args.crop:
-                    torsions = torsions[:,start:start+self.args.crop]
-                    frames = frames[:,start:start+self.args.crop]
-                    seqres = seqres[start:start+self.args.crop]
-                    mask = mask[start:start+self.args.crop]
-                    torsion_mask = torsion_mask[start:start+self.args.crop]
-                    chain_id = chain_id[start:start+self.args.crop] # @@@@@@@@@@@ chainID
-                elif L < self.args.crop:
-                    pad = self.args.crop - L
-                    frames = Rigid.cat([
-                        frames, 
-                        Rigid.identity((self.args.num_frames, pad), requires_grad=False, fmt='rot_mat')
-                    ], 1)
-                    mask = np.concatenate([mask, np.zeros(pad, dtype=np.float32)])
-                    seqres = np.concatenate([seqres, np.zeros(pad, dtype=int)])
-                    torsions = torch.cat([torsions, torch.zeros((torsions.shape[0], pad, 7, 2), dtype=torch.float32)], 1)
-                    torsion_mask = torch.cat([torsion_mask, torch.zeros((pad, 7), dtype=torch.float32)])
-                    # @@@@@@@@@@@datapreprocess chainID
-                    chain_id = np.concatenate(
-                    [chain_id, np.full(pad, 3, dtype=np.int64)]    # ✅ padding = 3
-                    )# @@@@@@@@@@@datapreprocess chainID
+            ## @@@@@@@@@@@datapreprocess chainID
+
+            # @@@@@@@@@@@ cropping window @@@@@@@@@@@
+            target_len = self.cropping
+            pad = 1
+            #
+            torsions = torsions[:, :target_len]
+            frames = frames[:, :target_len]
+            seqres = seqres[:target_len]
+            mask = mask[:target_len]
+            torsion_mask = torsion_mask[:target_len]
+            chain_id = chain_id[:target_len]
+            # 只有當處理到 C 鏈時，額外增加 1 個 Padding 使其總長變成 86
+            if letter == 'C':  
+                frames = Rigid.cat([
+                    frames, 
+                    Rigid.identity((self.args.num_frames, pad), requires_grad=False, fmt='rot_mat')
+                ], 1)
+                mask = np.concatenate([mask, np.zeros(pad, dtype=np.float32)])
+                seqres = np.concatenate([seqres, np.zeros(pad, dtype=int)])
+                torsions = torch.cat([torsions, torch.zeros((torsions.shape[0], pad, 7, 2), dtype=torch.float32)], 1)
+                torsion_mask = torch.cat([torsion_mask, torch.zeros((pad, 7), dtype=torch.float32)])
+                chain_id = np.concatenate([chain_id, np.full(pad, 3, dtype=np.int64)])
+            ## @@@@@@@@@@@ cropping window @@@@@@@@@@@
+
             # @@@@@@@@@@@datapreprocess concate1
-            #只有torsions,torsion_mask,frames._trans,frames._rots._rot_mats,seqres,mask會concate
             torsions_list.append(torsions)                     # (T, L, 7, 2)
             torsion_mask_list.append(torsion_mask)             # (L, 7)
             trans_list.append(frames._trans)                   # (T, L, 3)
@@ -91,8 +92,8 @@ class MDGenDataset(torch.utils.data.Dataset):
             seqres_list.append(seqres)                         # (L,)
             mask_list.append(mask)                             # (L,)
             chain_id_list.append(chain_id)                     # (L,)
-            # @@@@@@@@@@@datapreprocess concate1
-        # @@@@@@@@@@@datapreprocess for a b c
+            ## @@@@@@@@@@@datapreprocess concate1
+        
         # @@@@@@@@@@@datapreprocess concate2
         torsions = torch.cat(torsions_list, dim=1)          # (T, L_total, 7, 2)
         torsion_mask = torch.cat(torsion_mask_list, dim=0)  # (L_total, 7)
@@ -101,7 +102,7 @@ class MDGenDataset(torch.utils.data.Dataset):
         seqres = np.concatenate(seqres_list, axis=0)        # (L_total,)
         mask = np.concatenate(mask_list, axis=0)            # (L_total,)
         chain_ids = np.concatenate(chain_id_list, axis=0)   # (L_total,)
-        # @@@@@@@@@@@datapreprocess concate2
+        ## @@@@@@@@@@@datapreprocess concate2
         return {
             'name': full_name,
             'frame_start': frame_start,
@@ -111,5 +112,5 @@ class MDGenDataset(torch.utils.data.Dataset):
             'rots': rots, #frames._rots._rot_mats
             'seqres': seqres,
             'mask': mask, # (L,)
-            'chain_ids': chain_ids, #new
+            'chain_ids': chain_ids, # chainID
         }
